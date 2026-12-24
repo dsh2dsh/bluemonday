@@ -248,3 +248,10 @@ func ExampleAsListValues() {
 	// Output:
 	// <span class="nerdfont rainbow">abc</span>
 }
+
+func ExamplePolicy_AutoClose() {
+	p := bluemonday.UGCPolicy().AutoClose(true)
+	fmt.Println(p.Sanitize(`<div><p></div>`))
+	// Output:
+	// <div><p></p></div>
+}

@@ -32,7 +32,6 @@ package bluemonday
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"regexp"
@@ -42,8 +41,6 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
-
-const genericErrMsg = "bluemonday: %w"
 
 var (
 	dataInvalidChars    = regexp.MustCompile("[A-Z;]+")
@@ -62,7 +59,12 @@ func (self *Policy) Sanitize(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return s
 	}
-	return self.sanitizeWithBuff(strings.NewReader(s)).String()
+
+	var sb strings.Builder
+	if err := self.sanitize(strings.NewReader(s), &sb); err != nil {
+		return ""
+	}
+	return sb.String()
 }
 
 // SanitizeBytes takes a []byte that contains a HTML fragment or document and
@@ -75,7 +77,12 @@ func (self *Policy) SanitizeBytes(b []byte) []byte {
 	if len(bytes.TrimSpace(b)) == 0 {
 		return b
 	}
-	return self.sanitizeWithBuff(bytes.NewReader(b)).Bytes()
+
+	var bb bytes.Buffer
+	if err := self.sanitize(bytes.NewReader(b), &bb); err != nil {
+		bb.Reset()
+	}
+	return bb.Bytes()
 }
 
 // SanitizeReader takes an io.Reader that contains a HTML fragment or document
@@ -84,7 +91,11 @@ func (self *Policy) SanitizeBytes(b []byte) []byte {
 // It returns a bytes.Buffer containing the HTML that has been sanitized by the
 // policy. Errors during sanitization will merely return an empty result.
 func (self *Policy) SanitizeReader(r io.Reader) *bytes.Buffer {
-	return self.sanitizeWithBuff(r)
+	bb := new(bytes.Buffer)
+	if err := self.sanitize(r, bb); err != nil {
+		bb.Reset()
+	}
+	return bb
 }
 
 // SanitizeReaderToWriter takes an io.Reader that contains a HTML fragment or
@@ -92,25 +103,6 @@ func (self *Policy) SanitizeReader(r io.Reader) *bytes.Buffer {
 // writer returning an error if there is one.
 func (self *Policy) SanitizeReaderToWriter(r io.Reader, w io.Writer) error {
 	return self.sanitize(r, w)
-}
-
-// Performs the actual sanitization process.
-func (self *Policy) sanitizeWithBuff(r io.Reader) *bytes.Buffer {
-	buff := new(bytes.Buffer)
-	if err := self.sanitize(r, buff); err != nil {
-		return new(bytes.Buffer)
-	}
-	return buff
-}
-
-type stringWriter struct {
-	io.Writer
-}
-
-var _ io.StringWriter = (*stringWriter)(nil)
-
-func (a *stringWriter) WriteString(s string) (int, error) {
-	return a.Write([]byte(s)) //nolint:wrapcheck // call forwarder
 }
 
 func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
@@ -122,16 +114,19 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 	// would initialize the maps, then we need to do that.
 	self.init()
 
-	buff, ok := w.(io.StringWriter)
-	if !ok {
-		buff = &stringWriter{w}
-	}
+	tokenizer := newTokenizer(r, w).
+		WithAddSpaces(self.addSpaces).
+		WithComments(self.comments).
+		WithUnsafe(self.unsafe)
 
-	tokenizer := newTokenizer(r)
 	for {
-		t, err := nextToken(tokenizer)
-		if err != nil || t == nil {
+		if err := tokenizer.Err(); err != nil {
 			return err
+		}
+
+		t, err2 := self.nextToken(tokenizer)
+		if err2 != nil || t == nil {
+			return err2
 		}
 
 		switch t.Type {
@@ -146,17 +141,13 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 			// this.
 
 		case html.CommentToken:
-			if err := self.commentToken(t, buff); err != nil {
-				return err
-			}
+			tokenizer.WriteComments()
 
 		case html.StartTagToken:
 
 			if t.hidden() {
 				if t.topHidden() {
-					if err := self.maybeAddSpaces(buff); err != nil {
-						return err
-					}
+					tokenizer.WriteSkipped()
 				}
 				continue
 			}
@@ -173,40 +164,31 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 				} else {
 					tokenizer.SkipClosingTag()
 				}
-				if err := self.maybeAddSpaces(buff); err != nil {
-					return err
-				}
+				tokenizer.WriteSkipped()
 				continue
 			}
 
 			self.sanitizeAttrs(t, el)
 			if self.skipToken(t) {
 				tokenizer.SkipClosingTag()
-				if err := self.maybeAddSpaces(buff); err != nil {
-					return err
-				}
-				break
+				tokenizer.WriteSkipped()
+				continue
 			}
 
-			if _, err := buff.WriteString(t.String()); err != nil {
-				return fmt.Errorf(genericErrMsg, err)
-			}
 			self.hideSkippedContent(t)
+			tokenizer.WriteToken()
 
 		case html.EndTagToken:
 
-			if t.hidden() {
+			switch {
+			case t.hidden():
 				continue
-			} else if tokenizer.Skipped() {
-				if err := self.maybeAddSpaces(buff); err != nil {
-					return err
-				}
+			case tokenizer.Skipped():
+				tokenizer.WriteSkipped()
 				continue
 			}
 
-			if _, err := buff.WriteString(t.String()); err != nil {
-				return fmt.Errorf(genericErrMsg, err)
-			}
+			tokenizer.WriteToken()
 
 		case html.SelfClosingTagToken:
 
@@ -216,71 +198,45 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 
 			el := self.policies(t.Data)
 			if el == nil && !self.open {
-				if err := self.maybeAddSpaces(buff); err != nil {
-					return err
-				}
+				tokenizer.WriteSkipped()
 				continue
 			}
 
 			self.sanitizeAttrs(t, el)
 			if self.skipToken(t) {
-				if err := self.maybeAddSpaces(buff); err != nil {
-					return err
-				}
+				tokenizer.WriteSkipped()
 				continue
 			}
 
-			if _, err := buff.WriteString(t.String()); err != nil {
-				return fmt.Errorf(genericErrMsg, err)
-			}
+			tokenizer.WriteToken()
 
 		case html.TextToken:
-			if t.hidden() {
-				continue
-			}
-			if err := self.textToken(t, buff); err != nil {
-				return err
+			if !t.hidden() {
+				tokenizer.WriteText()
 			}
 		}
 	}
 }
 
-func nextToken(t *tokenizer) (*Token, error) {
-	if t.Next() != html.ErrorToken {
-		return t.Token(), nil
+func (self *Policy) nextToken(t *tokenizer) (*Token, error) {
+	tokenType := t.Next()
+	if tokenType == html.ErrorToken {
+		err := t.Err()
+		if errors.Is(err, io.EOF) {
+			// End of input means end of processing
+			return nil, nil
+		}
+		// Raw tokenizer error
+		return nil, err
 	}
 
-	err := t.Err()
-	if errors.Is(err, io.EOF) {
-		// End of input means end of processing
-		return nil, nil
+	tk := t.Token()
+	ok := !self.autoClose || tokenType != html.EndTagToken ||
+		tk.ParentAtom() == tk.DataAtom
+	if !ok {
+		tk.AutoClose()
 	}
-	// Raw tokenizer error
-	return nil, fmt.Errorf(genericErrMsg, err)
-}
-
-func (self *Policy) commentToken(t *Token, w io.StringWriter) error {
-	// Comments are ignored by default
-	if !self.comments {
-		return nil
-	}
-
-	// But if allowed then write the comment out as-is
-	if _, err := w.WriteString(t.String()); err != nil {
-		return fmt.Errorf(genericErrMsg, err)
-	}
-	return nil
-}
-
-func (self *Policy) maybeAddSpaces(buff io.StringWriter) error {
-	if !self.addSpaces {
-		return nil
-	}
-
-	if _, err := buff.WriteString(" "); err != nil {
-		return fmt.Errorf(genericErrMsg, err)
-	}
-	return nil
+	return tk, nil
 }
 
 func (self *Policy) safeAtom(a atom.Atom) bool {
@@ -830,27 +786,4 @@ func (self *Policy) hideSkippedContent(t *Token) {
 	if _, ok := self.skipContent[t.Data]; ok {
 		t.hideInner()
 	}
-}
-
-func (self *Policy) textToken(t *Token, w io.StringWriter) error {
-	switch t.ParentAtom() {
-	case atom.Script, atom.Style:
-		// not encouraged, but if a policy allows JavaScript or CSS styles we
-		// should not HTML escape it as that would break the output
-		//
-		// requires p.AllowUnsafe()
-		if !self.unsafe {
-			return nil
-		}
-		if _, err := w.WriteString(t.Data); err != nil {
-			return fmt.Errorf(genericErrMsg, err)
-		}
-		return nil
-	}
-
-	// HTML escape the text
-	if _, err := w.WriteString(t.String()); err != nil {
-		return fmt.Errorf(genericErrMsg, err)
-	}
-	return nil
 }

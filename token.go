@@ -35,9 +35,10 @@ var voidElements = map[atom.Atom]bool{
 type Token struct {
 	html.Token
 
-	parents   []atom.Atom
-	hideDepth int
-	skip      bool
+	parents    []atom.Atom
+	hideDepth  int
+	skip       bool
+	autoClosed atom.Atom
 
 	index map[string]int
 	u     *url.URL
@@ -211,3 +212,25 @@ func (self *Token) SetAttrs(attrs []html.Attribute) {
 
 // Skip strips this token from output.
 func (self *Token) Skip() { self.skip = true }
+
+func (self *Token) AutoClose() {
+	parent := self.ParentAtom()
+	if parent == 0 || self.DataAtom == 0 {
+		return
+	}
+
+	self.autoClosed = self.DataAtom
+	self.DataAtom, self.Data = parent, parent.String()
+}
+
+func (self *Token) AutoClosed() bool { return self.autoClosed != 0 }
+
+func (self *Token) RestoreAutoClosed() bool {
+	if !self.AutoClosed() {
+		return false
+	}
+
+	self.DataAtom, self.Data = self.autoClosed, self.autoClosed.String()
+	self.autoClosed = 0
+	return true
+}

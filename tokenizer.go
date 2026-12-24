@@ -1,6 +1,8 @@
 package bluemonday
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"unsafe"
 
@@ -8,12 +10,21 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
+var errTokenizer = errors.New("bluemonday: tokenizer")
+
 type tokenizer struct {
 	*html.Tokenizer
 
+	w     io.StringWriter
 	token Token
 
+	addSpaces bool
+	comments  bool
+	unsafe    bool
+
 	skipClosingTags []closingTag
+
+	err error
 }
 
 type closingTag struct {
@@ -21,8 +32,8 @@ type closingTag struct {
 	Depth int
 }
 
-func newTokenizer(r io.Reader) *tokenizer {
-	return &tokenizer{
+func newTokenizer(r io.Reader, w io.Writer) *tokenizer {
+	self := &tokenizer{
 		Tokenizer: html.NewTokenizer(r),
 
 		token: Token{
@@ -32,21 +43,58 @@ func newTokenizer(r io.Reader) *tokenizer {
 			index:     make(map[string]int),
 		},
 	}
+
+	buff, ok := w.(io.StringWriter)
+	if !ok {
+		buff = &stringWriter{w}
+	}
+	self.w = buff
+	return self
+}
+
+func (self *tokenizer) WithAddSpaces(addSpaces bool) *tokenizer {
+	self.addSpaces = addSpaces
+	return self
+}
+
+func (self *tokenizer) WithComments(comments bool) *tokenizer {
+	self.comments = comments
+	return self
+}
+
+func (self *tokenizer) WithUnsafe(unsafe bool) *tokenizer {
+	self.unsafe = unsafe
+	return self
 }
 
 func (self *tokenizer) Next() html.TokenType {
 	t := &self.token
+
 	switch t.Type {
 	case html.StartTagToken:
 		t.pushParent()
 	case html.EndTagToken:
 		t.popParent()
 		self.validateClosingTags()
+		if t.AutoClosed() {
+			return t.Type
+		}
 	}
 
 	t.reset()
 	t.Type = self.Tokenizer.Next()
 	return t.Type
+}
+
+func (self *tokenizer) Err() error {
+	if self.err != nil {
+		return fmt.Errorf("%w: %w", errTokenizer, self.err)
+	}
+
+	if err := self.Tokenizer.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errTokenizer, err)
+	}
+	return nil
 }
 
 func (self *tokenizer) validateClosingTags() {
@@ -61,6 +109,10 @@ func (self *tokenizer) validateClosingTags() {
 
 func (self *tokenizer) Token() *Token {
 	t := &self.token
+	if t.RestoreAutoClosed() {
+		return t
+	}
+
 	switch t.Type {
 	case html.TextToken, html.CommentToken, html.DoctypeToken:
 		t.Data = unsafeBytesToString(self.Text())
@@ -91,7 +143,11 @@ func (self *tokenizer) Token() *Token {
 //
 // https://www.reddit.com/r/golang/comments/14xvgoj/converting_string_byte/
 func unsafeBytesToString(b []byte) string {
-	return unsafe.String(unsafe.SliceData(b), len(b))
+	n := len(b)
+	if n == 0 {
+		return ""
+	}
+	return unsafe.String(unsafe.SliceData(b), n)
 }
 
 func atomString(b []byte) (atom.Atom, string) {
@@ -136,4 +192,46 @@ func (self *tokenizer) Skipped() bool {
 		}
 	}
 	return false
+}
+
+func (self *tokenizer) WriteComments() {
+	// Comments are ignored by default
+	if !self.comments {
+		return
+	}
+	// But if allowed then write the comment out as-is
+	self.WriteToken()
+}
+
+func (self *tokenizer) WriteToken() {
+	self.writeString(self.token.String())
+}
+
+func (self *tokenizer) writeString(s string) {
+	if _, err := self.w.WriteString(s); err != nil {
+		self.err = fmt.Errorf("write string: %w", err)
+	}
+}
+
+func (self *tokenizer) WriteText() {
+	switch self.token.ParentAtom() {
+	case atom.Script, atom.Style:
+		// not encouraged, but if a policy allows JavaScript or CSS styles we
+		// should not HTML escape it as that would break the output
+		//
+		// requires p.AllowUnsafe()
+		if self.unsafe {
+			self.writeString(self.token.Data)
+		}
+		return
+	}
+
+	// HTML escape the text
+	self.WriteToken()
+}
+
+func (self *tokenizer) WriteSkipped() {
+	if self.addSpaces {
+		self.writeString(" ")
+	}
 }

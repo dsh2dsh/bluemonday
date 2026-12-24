@@ -2992,3 +2992,11 @@ func TestSkipClosingTag(t *testing.T) {
 	input := `<tag>foo<tag foo="bar">bar</tag>baz</tag>`
 	assert.Equal(t, `foo<tag foo="bar">bar</tag>baz`, p.Sanitize(input))
 }
+
+func TestAutoCloseTags(t *testing.T) {
+	p := UGCPolicy()
+	assert.Equal(t, `<div></div>`, p.Sanitize(`<div></p></div>`))
+
+	p.AutoClose(true)
+	assert.Equal(t, `<div><p></p></div>`, p.Sanitize(`<div><p></div>`))
+}

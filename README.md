@@ -150,6 +150,25 @@ This project is a fork of bluemonday. Changes from
   policy. The custom sanitizer returns sanitized content of an attribute.
   Returned empty string means this attribute is not allowed.
 
+* Optionally auto closes last opening tag if next closing tag isn't the same.
+
+  `(*Policy).AutoClose(true)` will sanitize
+
+  ``` html
+  <div>
+    <p>
+  </div>
+  ```
+
+  to
+
+  ``` html
+  <div>
+    <p>
+    </p>
+  </div>
+  ```
+
 ---
 
 bluemonday is a HTML sanitizer implemented in Go. It is fast and highly configurable.

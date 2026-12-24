@@ -171,6 +171,8 @@ type Policy struct {
 	styleHandler func(tag, style string) string
 
 	open bool // pass all elements and attributes as is
+
+	autoClose bool // auto close tags
 }
 
 // AttrMatchingHandlerFunc is a handler for [AttrPolicyBuilder.MatchingHandler],
@@ -787,5 +789,13 @@ func (self *Policy) AllowElementsContent(names ...string) *Policy {
 func (self *Policy) AllowUnsafe(allowUnsafe bool) *Policy {
 	self.init()
 	self.unsafe = allowUnsafe
+	return self
+}
+
+// AutoClose auto closes last opening tag if next closing tag isn't the same.
+//
+// For example: "<div><p></div>" will be sanitized to "<div><p></p></div>".
+func (self *Policy) AutoClose(autoClose bool) *Policy {
+	self.autoClose = autoClose
 	return self
 }
