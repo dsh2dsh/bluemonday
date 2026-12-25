@@ -116,6 +116,7 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 
 	tokenizer := newTokenizer(r, w).
 		WithAddSpaces(self.addSpaces).
+		WithAutoClose(self.autoClose).
 		WithComments(self.comments).
 		WithUnsafe(self.unsafe)
 
@@ -124,9 +125,9 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 			return err
 		}
 
-		t, err2 := self.nextToken(tokenizer)
-		if err2 != nil || t == nil {
-			return err2
+		t, err := self.nextToken(tokenizer)
+		if err != nil || t == nil {
+			return err
 		}
 
 		switch t.Type {
@@ -219,24 +220,17 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 }
 
 func (self *Policy) nextToken(t *tokenizer) (*Token, error) {
-	tokenType := t.Next()
-	if tokenType == html.ErrorToken {
-		err := t.Err()
-		if errors.Is(err, io.EOF) {
-			// End of input means end of processing
-			return nil, nil
-		}
-		// Raw tokenizer error
-		return nil, err
+	if tt := t.Next(); tt != html.ErrorToken {
+		return t.Token(), nil
 	}
 
-	tk := t.Token()
-	ok := !self.autoClose || tokenType != html.EndTagToken ||
-		tk.ParentAtom() == tk.DataAtom
-	if !ok {
-		tk.AutoClose()
+	err := t.Err()
+	if errors.Is(err, io.EOF) {
+		// End of input means end of processing
+		return nil, nil
 	}
-	return tk, nil
+	// Raw tokenizer error
+	return nil, err
 }
 
 func (self *Policy) safeAtom(a atom.Atom) bool {
@@ -292,7 +286,7 @@ func (self *Policy) modifyTokenAttr(t *Token) []html.Attribute {
 	if self.callbackAttr != nil {
 		t.Attr = self.callbackAttr(&t.Token)
 	}
-	return t.reset()
+	return t.Reset()
 }
 
 // appendAttrs builds a new attribute slice based on the whether the attribute

@@ -2999,6 +2999,8 @@ func TestAutoCloseTags(t *testing.T) {
 
 	p.AutoClose(true)
 	assert.Equal(t, `<div><p></p></div>`, p.Sanitize(`<div><p></div>`))
+	assert.Equal(t, `<div><p></p></div>`, p.Sanitize(`<div><p></p>`))
+	assert.Equal(t, `<div><p></p></div>`, p.Sanitize(`<div><p>`))
 
 	assert.Equal(t, `<div><hr/><p></p></div>`, p.Sanitize(`<div><hr><p></div>`))
 	assert.Equal(t, `<div><p><hr/></p></div>`, p.Sanitize(`<div><p><hr></div>`))

@@ -108,7 +108,7 @@ func (self *Token) voidElement() bool {
 	return voidElements[self.DataAtom]
 }
 
-func (self *Token) reset() []html.Attribute {
+func (self *Token) Reset() []html.Attribute {
 	attrs := self.Attr
 	self.Attr = self.Attr[:0]
 	clear(self.index)
@@ -214,13 +214,20 @@ func (self *Token) SetAttrs(attrs []html.Attribute) {
 func (self *Token) Skip() { self.skip = true }
 
 func (self *Token) AutoClose() {
+	dataAtom := self.DataAtom
+	if self.CloseParent() {
+		self.autoClosed = dataAtom
+	}
+}
+
+func (self *Token) CloseParent() bool {
 	parent := self.ParentAtom()
-	if parent == 0 || self.DataAtom == 0 {
-		return
+	if parent == 0 {
+		return false
 	}
 
-	self.autoClosed = self.DataAtom
 	self.DataAtom, self.Data = parent, parent.String()
+	return true
 }
 
 func (self *Token) AutoClosed() bool { return self.autoClosed != 0 }

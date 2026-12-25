@@ -19,6 +19,7 @@ type tokenizer struct {
 	token Token
 
 	addSpaces bool
+	autoClose bool
 	comments  bool
 	unsafe    bool
 
@@ -57,6 +58,11 @@ func (self *tokenizer) WithAddSpaces(addSpaces bool) *tokenizer {
 	return self
 }
 
+func (self *tokenizer) WithAutoClose(autoClose bool) *tokenizer {
+	self.autoClose = autoClose
+	return self
+}
+
 func (self *tokenizer) WithComments(comments bool) *tokenizer {
 	self.comments = comments
 	return self
@@ -81,14 +87,28 @@ func (self *tokenizer) Next() html.TokenType {
 		}
 	}
 
-	t.reset()
+	t.Reset()
 	t.Type = self.Tokenizer.Next()
+
+	if t.Type == html.ErrorToken && self.closingDocument() {
+		t.Type = html.EndTagToken
+	}
 	return t.Type
+}
+
+func (self *tokenizer) closingDocument() bool {
+	return self.autoClose &&
+		errors.Is(self.Tokenizer.Err(), io.EOF) &&
+		self.token.ParentAtom() != 0
 }
 
 func (self *tokenizer) Err() error {
 	if self.err != nil {
 		return fmt.Errorf("%w: %w", errTokenizer, self.err)
+	}
+
+	if self.closingDocument() {
+		return nil
 	}
 
 	if err := self.Tokenizer.Err(); err != nil {
@@ -109,7 +129,10 @@ func (self *tokenizer) validateClosingTags() {
 
 func (self *tokenizer) Token() *Token {
 	t := &self.token
-	if t.RestoreAutoClosed() {
+	if self.closingDocument() {
+		t.CloseParent()
+		return t
+	} else if t.RestoreAutoClosed() {
 		return t
 	}
 
@@ -132,6 +155,12 @@ func (self *tokenizer) Token() *Token {
 				html.Attribute{Key: keyStr, Val: unsafeBytesToString(val)})
 		}
 		t.withComputedType()
+	}
+
+	autoClose := self.autoClose && t.Type == html.EndTagToken &&
+		t.ParentAtom() != t.DataAtom
+	if autoClose {
+		t.AutoClose()
 	}
 	return t
 }
