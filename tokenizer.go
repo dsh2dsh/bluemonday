@@ -116,7 +116,7 @@ func (self *tokenizer) Next() html.TokenType {
 
 func (self *tokenizer) closingDocument() bool {
 	return self.autoClose &&
-		errors.Is(self.Tokenizer.Err(), io.EOF) &&
+		errors.Is(self.Err(), io.EOF) &&
 		self.token.ParentAtom() != 0
 }
 
