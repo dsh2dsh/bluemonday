@@ -73,6 +73,24 @@ func (self *tokenizer) WithUnsafe(unsafe bool) *tokenizer {
 	return self
 }
 
+func (self *tokenizer) NextToken() (*Token, error) {
+	if self.err != nil {
+		return nil, fmt.Errorf("%w: %w", errTokenizer, self.err)
+	}
+
+	if tt := self.Next(); tt != html.ErrorToken {
+		return self.Token(), nil
+	}
+
+	err := self.Err()
+	if errors.Is(err, io.EOF) {
+		// End of input means end of processing
+		return nil, nil
+	}
+	// Raw tokenizer error
+	return nil, fmt.Errorf("%w: %w", errTokenizer, err)
+}
+
 func (self *tokenizer) Next() html.TokenType {
 	t := &self.token
 
@@ -100,21 +118,6 @@ func (self *tokenizer) closingDocument() bool {
 	return self.autoClose &&
 		errors.Is(self.Tokenizer.Err(), io.EOF) &&
 		self.token.ParentAtom() != 0
-}
-
-func (self *tokenizer) Err() error {
-	if self.err != nil {
-		return fmt.Errorf("%w: %w", errTokenizer, self.err)
-	}
-
-	if self.closingDocument() {
-		return nil
-	}
-
-	if err := self.Tokenizer.Err(); err != nil {
-		return fmt.Errorf("%w: %w", errTokenizer, err)
-	}
-	return nil
 }
 
 func (self *tokenizer) validateClosingTags() {

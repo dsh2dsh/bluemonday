@@ -31,7 +31,6 @@ package bluemonday
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"net/url"
 	"regexp"
@@ -121,11 +120,7 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 		WithUnsafe(self.unsafe)
 
 	for {
-		if err := tokenizer.Err(); err != nil {
-			return err
-		}
-
-		t, err := self.nextToken(tokenizer)
+		t, err := tokenizer.NextToken()
 		if err != nil || t == nil {
 			return err
 		}
@@ -217,20 +212,6 @@ func (self *Policy) sanitize(r io.Reader, w io.Writer) error {
 			}
 		}
 	}
-}
-
-func (self *Policy) nextToken(t *tokenizer) (*Token, error) {
-	if tt := t.Next(); tt != html.ErrorToken {
-		return t.Token(), nil
-	}
-
-	err := t.Err()
-	if errors.Is(err, io.EOF) {
-		// End of input means end of processing
-		return nil, nil
-	}
-	// Raw tokenizer error
-	return nil, err
 }
 
 func (self *Policy) safeAtom(a atom.Atom) bool {
